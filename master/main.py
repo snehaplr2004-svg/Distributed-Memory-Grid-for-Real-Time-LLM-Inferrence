@@ -1,69 +1,44 @@
-import asyncio
-import time
-import httpx
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from pathlib import Path
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from master.config import get_worker_urls
 from master.registry import WorkerRegistry
 from master.schemas import GenerateRequest, GenerateResponse
 
-app = FastAPI(title="Distributed Memory Grid - Master", version="1.0.0")
-registry = WorkerRegistry()
+BASE_DIR = Path(__file__).resolve().parent.parent
+DASHBOARD_DIR = BASE_DIR / "dashboard"
 
-@app.get("/")
-async def root():
-    return {"service": "distributed-llm-master", "docs": "/docs"}
+app = FastAPI(
+    title="Distributed Memory Grid",
+    description="Master coordinator for a distributed LLM inference prototype.",
+    version="1.0.0",
+)
+registry = WorkerRegistry(get_worker_urls())
+app.mount("/assets", StaticFiles(directory=str(DASHBOARD_DIR)), name="assets")
+
+@app.get("/", include_in_schema=False)
+async def dashboard():
+    return FileResponse(DASHBOARD_DIR / "index.html")
 
 @app.get("/health")
 async def health():
-    statuses = await registry.refresh()
-    healthy = sum(1 for item in statuses if item.get("healthy"))
-    return {"status": "ok" if healthy else "degraded",
-            "healthy_workers": healthy, "total_workers": len(statuses),
-            "workers": statuses}
+    nodes = await registry.status()
+    return {
+        "status": "ok",
+        "service": "master",
+        "workers_total": len(nodes),
+        "workers_online": sum(n["status"] == "online" for n in nodes),
+    }
 
 @app.get("/workers")
 async def workers():
-    return {"workers": await registry.refresh()}
+    return {"workers": await registry.status()}
 
 @app.post("/generate", response_model=GenerateResponse)
 async def generate(request: GenerateRequest):
-    started = time.perf_counter()
     try:
         result = await registry.generate(request.model_dump())
-        return GenerateResponse(
-            worker_id=result.get("worker_id", "unknown"),
-            generated_text=result["generated_text"],
-            elapsed_seconds=round(time.perf_counter() - started, 4)
-        )
-    except (RuntimeError, httpx.HTTPError, KeyError) as exc:
-        raise HTTPException(status_code=503, detail=f"Inference unavailable: {exc}")
-
-@app.websocket("/ws/generate")
-async def websocket_generate(websocket: WebSocket):
-    await websocket.accept()
-    try:
-        raw = await websocket.receive_text()
-        try:
-            request = GenerateRequest.model_validate_json(raw)
-        except Exception as exc:
-            await websocket.send_json({"type": "error", "message": str(exc)})
-            await websocket.close(code=1008)
-            return
-        try:
-            result = await registry.generate(request.model_dump())
-            output = result["generated_text"]
-            for index in range(0, len(output), 24):
-                await websocket.send_json({
-                    "type": "chunk", "text": output[index:index + 24],
-                    "worker_id": result.get("worker_id", "unknown")
-                })
-                await asyncio.sleep(0)
-            await websocket.send_json({"type": "done"})
-        except Exception as exc:
-            await websocket.send_json({"type": "error", "message": str(exc)})
-    except WebSocketDisconnect:
-        pass
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass
+        return result
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Inference request failed: {exc}") from exc
