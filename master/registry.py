@@ -1,51 +1,54 @@
+
 import asyncio
 import time
 import httpx
-from master.config import get_worker_urls, REQUEST_TIMEOUT_SECONDS
+from master.config import REQUEST_TIMEOUT
 
 class WorkerRegistry:
-    def __init__(self):
-        self.urls = get_worker_urls()
-        self._next_index = 0
+    def __init__(self, worker_urls: list[str]):
+        self.worker_urls = worker_urls
+        self._next = 0
         self._lock = asyncio.Lock()
 
-    async def refresh(self) -> list[dict]:
-        statuses = []
-        async with httpx.AsyncClient(timeout=5.0) as client:
-            async def check(url: str):
-                try:
+    async def choose_worker(self) -> str:
+        if not self.worker_urls:
+            raise RuntimeError("No workers configured. Set MASTER_WORKERS.")
+        async with self._lock:
+            worker = self.worker_urls[self._next % len(self.worker_urls)]
+            self._next += 1
+            return worker
+
+    async def status(self) -> list[dict]:
+        async def inspect(url: str) -> dict:
+            started = time.perf_counter()
+            try:
+                async with httpx.AsyncClient(timeout=3.0) as client:
                     response = await client.get(f"{url}/health")
                     response.raise_for_status()
-                    data = response.json()
-                    return {
-                        "url": url, "healthy": True,
-                        "worker_id": data.get("worker_id", url),
-                        "backend": data.get("backend", "unknown"),
-                        "model_id": data.get("model_id"),
-                        "checked_at": time.time()
-                    }
-                except Exception as exc:
-                    return {"url": url, "healthy": False, "error": str(exc),
-                            "checked_at": time.time()}
-            statuses = await asyncio.gather(*(check(url) for url in self.urls))
-        return list(statuses)
-
-    async def choose(self) -> str:
-        statuses = await self.refresh()
-        healthy = [item["url"] for item in statuses if item.get("healthy")]
-        if not healthy:
-            raise RuntimeError("No healthy workers are available")
-        async with self._lock:
-            selected = healthy[self._next_index % len(healthy)]
-            self._next_index += 1
-        return selected
+                    payload = response.json()
+                return {
+                    "url": url,
+                    "status": "online",
+                    "backend": payload.get("backend", "unknown"),
+                    "latency_ms": round((time.perf_counter() - started) * 1000, 1),
+                }
+            except Exception as exc:
+                return {
+                    "url": url,
+                    "status": "offline",
+                    "backend": "—",
+                    "latency_ms": None,
+                    "error": str(exc)[:160],
+                }
+        return await asyncio.gather(*(inspect(url) for url in self.worker_urls))
 
     async def generate(self, payload: dict) -> dict:
-        url = await self.choose()
-        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-            response = await client.post(f"{url}/generate", json=payload)
+        worker = await self.choose_worker()
+        started = time.perf_counter()
+        async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
+            response = await client.post(f"{worker}/generate", json=payload)
             response.raise_for_status()
             result = response.json()
-        result["worker_url"] = url
+        result["worker"] = worker
+        result["elapsed_ms"] = round((time.perf_counter() - started) * 1000, 1)
         return result
-
