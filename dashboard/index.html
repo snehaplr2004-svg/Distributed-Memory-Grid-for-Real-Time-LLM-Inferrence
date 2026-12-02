@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Distributed Memory Grid · Control Center</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><span></span><span></span><span></span><span></span></div>
+      <div><strong>GRID<span>CORE</span></strong><small>INFERENCE PLATFORM</small></div>
+    </div>
+    <div class="workspace-label">WORKSPACE</div>
+    <nav>
+      <a class="nav-item active" href="#overview"><span class="nav-icon">◫</span> Overview <kbd>01</kbd></a>
+      <a class="nav-item" href="#nodes"><span class="nav-icon">▦</span> Worker nodes</a>
+      <a class="nav-item" href="#playground"><span class="nav-icon">⌘</span> Inference lab</a>
+      <a class="nav-item" href="/docs" target="_blank"><span class="nav-icon">⌁</span> API reference <span class="external">↗</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="system-card">
+        <div class="system-card-top"><span class="pulse"></span> SYSTEM STATUS</div>
+        <strong id="sidebar-status">Connecting…</strong>
+        <small>Master coordinator · :8000</small>
+      </div>
+      <div class="user-row"><div class="avatar">DM</div><div><b>Developer mode</b><small>Local environment</small></div><span class="dots">•••</span></div>
+    </div>
+  </aside>
+
+  <main class="main-content">
+    <header class="topbar">
+      <div class="breadcrumb">Workspace <span>/</span> <b>Overview</b></div>
+      <div class="top-actions"><span class="environment"><i></i> LOCAL ENVIRONMENT</span><button class="icon-button" id="refresh-btn" title="Refresh status">↻</button><div class="top-avatar">D</div></div>
+    </header>
+
+    <section class="page-heading" id="overview">
+      <div><div class="eyebrow">DISTRIBUTED INFERENCE / CONTROL PLANE</div><h1>System overview<span class="heading-dot">.</span></h1><p>Monitor your inference grid, inspect worker health, and run generation workloads.</p></div>
+      <div class="heading-meta"><span class="live-dot"></span><span id="last-updated">Waiting for telemetry</span></div>
+    </section>
+
+    <section class="metric-grid">
+      <article class="metric-card"><div class="metric-top"><span>WORKER NODES</span><span class="metric-icon purple">▦</span></div><div class="metric-value" id="worker-count">— <small>configured</small></div><div class="metric-foot"><span class="metric-status" id="worker-online">Checking nodes</span><span class="sparkline">▁▂▃▂▄▅▃▆</span></div></article>
+      <article class="metric-card"><div class="metric-top"><span>AVAILABLE NODES</span><span class="metric-icon green">⌁</span></div><div class="metric-value" id="online-count">—</div><div class="metric-foot"><span class="positive">● Live health checks</span><span class="mini-track"><i id="online-bar"></i></span></div></article>
+      <article class="metric-card"><div class="metric-top"><span>ROUTING STRATEGY</span><span class="metric-icon blue">⇄</span></div><div class="metric-value strategy">Round robin</div><div class="metric-foot"><span class="muted">Sequential worker selection</span><span class="tag">ACTIVE</span></div></article>
+      <article class="metric-card"><div class="metric-top"><span>INFERENCE BACKEND</span><span class="metric-icon orange">◈</span></div><div class="metric-value strategy" id="backend-label">—</div><div class="metric-foot"><span class="muted">Configured on worker</span><span class="tag">READY</span></div></article>
+    </section>
+
+    <section class="content-grid">
+      <article class="panel node-panel" id="nodes">
+        <div class="panel-heading"><div><div class="eyebrow">COMPUTE CLUSTER</div><h2>Worker nodes</h2><p>Live availability and connection health</p></div><button class="subtle-button" id="nodes-refresh">↻ Refresh</button></div>
+        <div class="table-wrap"><table><thead><tr><th>NODE / ENDPOINT</th><th>STATUS</th><th>BACKEND</th><th>LATENCY</th></tr></thead><tbody id="worker-table"><tr><td colspan="4" class="empty">Waiting for worker telemetry…</td></tr></tbody></table></div>
+        <div class="panel-footer"><span><i class="legend-dot"></i> Health checked on refresh</span><span class="mono" id="node-total">0 NODES</span></div>
+      </article>
+
+      <article class="panel architecture-panel">
+        <div class="panel-heading"><div><div class="eyebrow">SYSTEM TOPOLOGY</div><h2>Request flow</h2><p>Master-to-worker execution path</p></div><span class="tiny-label">OVERVIEW</span></div>
+        <div class="architecture">
+          <div class="arch-node client-node"><span class="arch-symbol">⌘</span><div><b>Client</b><small>Prompt request</small></div><span class="node-indicator"></span></div>
+          <div class="connector"><span>HTTP / JSON</span><i></i></div>
+          <div class="arch-node master-node"><span class="arch-symbol">✳</span><div><b>Master API</b><small>Route & coordinate</small></div><span class="node-indicator"></span></div>
+          <div class="branch-lines"><span></span><span></span></div>
+          <div class="worker-branches"><div class="mini-worker"><i></i><b>Worker 01</b><small>:8001</small></div><div class="mini-worker"><i></i><b>Worker 02+</b><small>Optional</small></div></div>
+          <div class="arch-note"><span class="note-icon">↗</span> Round-robin dispatch selects the next configured worker.</div>
+        </div>
+      </article>
+    </section>
+
+    <section class="panel playground-panel" id="playground">
+      <div class="panel-heading"><div><div class="eyebrow">MODEL INTERACTION</div><h2>Inference playground</h2><p>Send a prompt through the master coordinator</p></div><span class="tiny-label">POST /generate</span></div>
+      <div class="playground-grid">
+        <div class="prompt-column">
+          <label for="prompt">PROMPT INPUT</label>
+          <textarea id="prompt" placeholder="Enter a prompt to test your distributed inference pipeline…">Explain how distributed memory works in simple terms.</textarea>
+          <div class="controls-row"><div class="control"><label for="tokens">MAX TOKENS</label><input id="tokens" type="number" min="1" max="512" value="80"></div><div class="control"><label for="temperature">TEMPERATURE <b id="temp-value">0.7</b></label><input id="temperature" type="range" min="0" max="2" step="0.1" value="0.7"></div><button class="run-button" id="run-btn"><span>▶</span> Run inference</button></div>
+        </div>
+        <div class="output-column"><div class="output-head"><label>MODEL RESPONSE</label><span id="response-state" class="response-state">IDLE</span></div><div class="output-box" id="output"><div class="output-placeholder"><span>✳</span><b>Ready for inference</b><small>Your generated response will appear here.</small></div></div><div class="response-meta" id="response-meta"><span>WORKER <b>—</b></span><span>ELAPSED <b>—</b></span></div></div>
+      </div>
+    </section>
+    <footer><span>GRIDCORE <b>v1.0.0</b> · DISTRIBUTED MEMORY GRID</span><span>Built for local experimentation <i>✳</i></span></footer>
+  </main>
+</div>
+<script src="/assets/app.js"></script>
+</body>
+</html>
