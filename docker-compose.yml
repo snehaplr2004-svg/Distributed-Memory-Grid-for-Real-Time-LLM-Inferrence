@@ -1,0 +1,6 @@
+services:
+  worker-1:
+    build:.
+    command:uvicorn worker.main:app--host 0.0.0.0 --port 8001
+    environment:
+      MODEL_BACKEND:mock ports:-"8001:8001"
