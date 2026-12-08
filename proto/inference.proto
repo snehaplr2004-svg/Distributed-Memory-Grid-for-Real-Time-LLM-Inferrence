@@ -1,0 +1,7 @@
+message GenerateResponse {
+    string output = 1;
+    string backend = 2;
+    string worker_id = 3;
+}
+
+message HealthRequest {}
