@@ -1,0 +1,8 @@
+syntax="proto3";
+packege inferenrce
+
+message GenerateRequest{
+    string prompt =1;
+    int32 max_new_tokens=2;
+    float temperature=3;
+    }
