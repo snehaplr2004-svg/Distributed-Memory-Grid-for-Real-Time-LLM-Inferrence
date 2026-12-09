@@ -5,3 +5,7 @@ message GenerateResponse {
 }
 
 message HealthRequest {}
+service InferenceService {
+    rpc Generate(GenerateRequest) returns (GenerateResponse);
+    rpc Health(HealthRequest) returns (HealthResponse);
+}
