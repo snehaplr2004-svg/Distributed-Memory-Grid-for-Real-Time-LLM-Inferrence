@@ -6,3 +6,9 @@ message GenerateRequest{
     int32 max_new_tokens=2;
     float temperature=3;
     }
+message HealthRequest{}
+message HealthResponse{
+    string status=1;
+    string worker_id=2;
+    string backend=3;
+}
