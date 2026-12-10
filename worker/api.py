@@ -14,7 +14,7 @@ from worker.model_runner import runner
 app = FastAPI(
     title="Distributed Memory Grid - Worker",
     description="Worker node for distributed memory and LLM inference",
-    version="1.0.0"
+    version="1.1.0"
 )
 
 DB_PATH = Path(os.getenv("WORKER_DB", "worker_memory.db"))
@@ -50,6 +50,8 @@ class GenerateRequest(BaseModel):
 class MemoryRequest(BaseModel):
     content: str = Field(min_length=1)
     metadata: dict = Field(default_factory=dict)
+    memory_id: str | None = None
+    created_at: str | None = None
 
 
 class SearchRequest(BaseModel):
@@ -102,10 +104,43 @@ def generate(request: GenerateRequest):
 
 @app.post("/memory/store")
 def store_memory(request: MemoryRequest):
-    memory_id = str(uuid.uuid4())
-    created_at = datetime.now(timezone.utc).isoformat()
+    memory_id = request.memory_id or str(uuid.uuid4())
+    created_at = request.created_at or datetime.now(timezone.utc).isoformat()
+    metadata_json = json.dumps(
+        request.metadata,
+        sort_keys=True
+    )
 
     with get_connection() as connection:
+        existing = connection.execute(
+            """
+            SELECT id, content, metadata, created_at
+            FROM memories
+            WHERE id = ?
+            """,
+            (memory_id,)
+        ).fetchone()
+
+        if existing is not None:
+            existing_metadata = json.loads(
+                existing["metadata"] or "{}"
+            )
+
+            if (
+                existing["content"] != request.content
+                or existing_metadata != request.metadata
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail="Memory ID already exists with different content or metadata."
+                )
+
+            return {
+                "status": "already_exists",
+                "memory_id": memory_id,
+                "created_at": existing["created_at"]
+            }
+
         connection.execute(
             """
             INSERT INTO memories (id, content, metadata, created_at)
@@ -114,7 +149,7 @@ def store_memory(request: MemoryRequest):
             (
                 memory_id,
                 request.content,
-                json.dumps(request.metadata),
+                metadata_json,
                 created_at
             )
         )
@@ -153,7 +188,10 @@ def search_memory(request: SearchRequest):
                 "score": score
             })
 
-    matches.sort(key=lambda item: item["score"], reverse=True)
+    matches.sort(
+        key=lambda item: item["score"],
+        reverse=True
+    )
 
     return {
         "query": request.query,
@@ -172,3 +210,14 @@ def memory_count():
     return {"total_memories": count}
 
 
+@app.get("/memory/ids")
+def memory_ids():
+    with get_connection() as connection:
+        rows = connection.execute(
+            "SELECT id FROM memories ORDER BY created_at"
+        ).fetchall()
+
+    return {
+        "total_memories": len(rows),
+        "memory_ids": [row["id"] for row in rows]
+    }
