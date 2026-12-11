@@ -1,11 +1,25 @@
-﻿import asyncio
+﻿
+import asyncio
+import json
+import os
+import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
 import httpx
 
 from master.config import REQUEST_TIMEOUT
+
+
+RECOVERY_DB = Path(
+    os.getenv("MASTER_RECOVERY_DB", "master_recovery.db")
+)
+
+RECOVERY_INTERVAL = float(
+    os.getenv("RECOVERY_INTERVAL", "10")
+)
 
 
 class WorkerRegistry:
@@ -13,13 +27,115 @@ class WorkerRegistry:
         self.worker_urls = worker_urls
         self._next = 0
         self._lock = asyncio.Lock()
+        self._recovery_lock = asyncio.Lock()
+
+        self.initialize_recovery_database()
+
+    def get_recovery_connection(self):
+        connection = sqlite3.connect(
+            RECOVERY_DB,
+            timeout=30
+        )
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA busy_timeout = 30000")
+        return connection
+
+    def initialize_recovery_database(self):
+        with self.get_recovery_connection() as connection:
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS pending_replications (
+                    memory_id TEXT NOT NULL,
+                    worker_url TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    metadata TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_error TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (memory_id, worker_url)
+                )
+            """)
+
+    def queue_failed_replication(
+        self,
+        worker: str,
+        payload: dict,
+        error: str
+    ):
+        now = datetime.now(timezone.utc).isoformat()
+
+        with self.get_recovery_connection() as connection:
+            connection.execute("""
+                INSERT INTO pending_replications (
+                    memory_id,
+                    worker_url,
+                    content,
+                    metadata,
+                    created_at,
+                    attempts,
+                    last_error,
+                    updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+                ON CONFLICT(memory_id, worker_url)
+                DO UPDATE SET
+                    content = excluded.content,
+                    metadata = excluded.metadata,
+                    created_at = excluded.created_at,
+                    last_error = excluded.last_error,
+                    updated_at = excluded.updated_at
+            """, (
+                payload["memory_id"],
+                worker,
+                payload["content"],
+                json.dumps(payload.get("metadata", {}), sort_keys=True),
+                payload["created_at"],
+                error[:500],
+                now
+            ))
+
+    def mark_replica_success(self, memory_id: str, worker: str):
+        with self.get_recovery_connection() as connection:
+            connection.execute("""
+                DELETE FROM pending_replications
+                WHERE memory_id = ? AND worker_url = ?
+            """, (memory_id, worker))
+
+    def get_pending_replications(self):
+        with self.get_recovery_connection() as connection:
+            rows = connection.execute("""
+                SELECT *
+                FROM pending_replications
+                ORDER BY updated_at ASC
+            """).fetchall()
+
+        return [dict(row) for row in rows]
+
+    def update_recovery_failure(
+        self,
+        memory_id: str,
+        worker: str,
+        error: str
+    ):
+        now = datetime.now(timezone.utc).isoformat()
+
+        with self.get_recovery_connection() as connection:
+            connection.execute("""
+                UPDATE pending_replications
+                SET attempts = attempts + 1,
+                    last_error = ?,
+                    updated_at = ?
+                WHERE memory_id = ? AND worker_url = ?
+            """, (error[:500], now, memory_id, worker))
 
     async def choose_worker(self) -> str:
         if not self.worker_urls:
             raise RuntimeError("No workers configured. Set MASTER_WORKERS.")
 
         async with self._lock:
-            worker = self.worker_urls[self._next % len(self.worker_urls)]
+            worker = self.worker_urls[
+                self._next % len(self.worker_urls)
+            ]
             self._next += 1
             return worker
 
@@ -78,11 +194,12 @@ class WorkerRegistry:
         if not self.worker_urls:
             raise RuntimeError("No workers configured.")
 
-        # Generate one shared ID and timestamp for every replica.
         shared_payload = dict(payload)
+
         shared_payload["memory_id"] = (
             shared_payload.get("memory_id") or str(uuid.uuid4())
         )
+
         shared_payload["created_at"] = (
             shared_payload.get("created_at")
             or datetime.now(timezone.utc).isoformat()
@@ -119,17 +236,26 @@ class WorkerRegistry:
 
         for worker, outcome in zip(self.worker_urls, outcomes):
             if isinstance(outcome, Exception):
+                error = str(outcome)[:200]
+
+                self.queue_failed_replication(
+                    worker,
+                    shared_payload,
+                    error
+                )
+
                 failed_workers.append({
                     "worker": worker,
-                    "error": str(outcome)[:200],
+                    "error": error,
                 })
-            else:
-                successful_workers.append(outcome)
 
-        if not successful_workers:
-            raise RuntimeError(
-                "Memory replication failed on all workers."
-            )
+            else:
+                self.mark_replica_success(
+                    shared_payload["memory_id"],
+                    worker
+                )
+
+                successful_workers.append(outcome)
 
         return {
             "status": (
@@ -144,6 +270,103 @@ class WorkerRegistry:
             "failed_replicas": len(failed_workers),
             "replicas": successful_workers,
             "errors": failed_workers,
+        }
+
+    async def retry_pending_replications(self) -> dict:
+        if self._recovery_lock.locked():
+            return {
+                "status": "already_running",
+                "processed": 0,
+                "recovered": 0,
+                "failed": 0,
+            }
+
+        async with self._recovery_lock:
+            pending = self.get_pending_replications()
+
+            if not pending:
+                return {
+                    "status": "idle",
+                    "processed": 0,
+                    "recovered": 0,
+                    "failed": 0,
+                }
+
+            recovered = 0
+            failed = 0
+
+            async with httpx.AsyncClient(
+                timeout=REQUEST_TIMEOUT
+            ) as client:
+
+                async def retry_one(item):
+                    nonlocal recovered, failed
+
+                    payload = {
+                        "memory_id": item["memory_id"],
+                        "content": item["content"],
+                        "metadata": json.loads(item["metadata"]),
+                        "created_at": item["created_at"],
+                    }
+
+                    try:
+                        response = await client.post(
+                            f"{item['worker_url']}/memory/store",
+                            json=payload,
+                        )
+                        response.raise_for_status()
+
+                        self.mark_replica_success(
+                            item["memory_id"],
+                            item["worker_url"]
+                        )
+
+                        recovered += 1
+
+                    except Exception as exc:
+                        self.update_recovery_failure(
+                            item["memory_id"],
+                            item["worker_url"],
+                            str(exc)
+                        )
+                        failed += 1
+
+                await asyncio.gather(
+                    *(retry_one(item) for item in pending)
+                )
+
+            return {
+                "status": "completed",
+                "processed": len(pending),
+                "recovered": recovered,
+                "failed": failed,
+                "remaining": len(self.get_pending_replications()),
+            }
+
+    async def recovery_loop(self):
+        while True:
+            try:
+                await self.retry_pending_replications()
+            except Exception as exc:
+                print(f"Recovery loop error: {exc}")
+
+            await asyncio.sleep(RECOVERY_INTERVAL)
+
+    def recovery_status(self) -> dict:
+        pending = self.get_pending_replications()
+
+        return {
+            "pending_replications": len(pending),
+            "database": str(RECOVERY_DB),
+            "items": [
+                {
+                    "memory_id": item["memory_id"],
+                    "worker": item["worker_url"],
+                    "attempts": item["attempts"],
+                    "last_error": item["last_error"],
+                }
+                for item in pending
+            ],
         }
 
     async def search_memory(self, payload: dict) -> dict:

@@ -1,4 +1,6 @@
-﻿import time
+﻿
+import asyncio
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -7,13 +9,34 @@ from master.config import get_worker_urls
 from master.registry import WorkerRegistry
 
 
+registry = WorkerRegistry(get_worker_urls())
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    recovery_task = asyncio.create_task(
+        registry.recovery_loop()
+    )
+
+    app.state.recovery_task = recovery_task
+
+    try:
+        yield
+    finally:
+        recovery_task.cancel()
+
+        try:
+            await recovery_task
+        except asyncio.CancelledError:
+            pass
+
+
 app = FastAPI(
     title="GridCore - Master Coordinator",
     description="Central coordinator for distributed LLM inference and memory",
-    version="2.0.0",
+    version="2.1.0",
+    lifespan=lifespan,
 )
-
-registry = WorkerRegistry(get_worker_urls())
 
 
 class GenerateRequest(BaseModel):
@@ -48,7 +71,7 @@ async def health():
     return {
         "status": "ok",
         "service": "master",
-        "version": "2.0.0",
+        "version": "2.1.0",
     }
 
 
@@ -91,3 +114,13 @@ async def memory_count():
         return await registry.memory_count()
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc))
+
+
+@app.get("/memory/recovery/status")
+async def recovery_status():
+    return registry.recovery_status()
+
+
+@app.post("/memory/recovery/run")
+async def run_recovery():
+    return await registry.retry_pending_replications()
