@@ -1,4 +1,5 @@
-﻿import json
+﻿
+import json
 import os
 import sqlite3
 import time
@@ -21,8 +22,12 @@ DB_PATH = Path(os.getenv("WORKER_DB", "worker_memory.db"))
 
 
 def get_connection():
-    connection = sqlite3.connect(DB_PATH)
+    connection = sqlite3.connect(
+        DB_PATH,
+        timeout=30
+    )
     connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA busy_timeout = 30000")
     return connection
 
 
@@ -106,45 +111,21 @@ def generate(request: GenerateRequest):
 def store_memory(request: MemoryRequest):
     memory_id = request.memory_id or str(uuid.uuid4())
     created_at = request.created_at or datetime.now(timezone.utc).isoformat()
+
     metadata_json = json.dumps(
         request.metadata,
         sort_keys=True
     )
 
     with get_connection() as connection:
-        existing = connection.execute(
-            """
-            SELECT id, content, metadata, created_at
-            FROM memories
-            WHERE id = ?
-            """,
-            (memory_id,)
-        ).fetchone()
 
-        if existing is not None:
-            existing_metadata = json.loads(
-                existing["metadata"] or "{}"
-            )
-
-            if (
-                existing["content"] != request.content
-                or existing_metadata != request.metadata
-            ):
-                raise HTTPException(
-                    status_code=409,
-                    detail="Memory ID already exists with different content or metadata."
-                )
-
-            return {
-                "status": "already_exists",
-                "memory_id": memory_id,
-                "created_at": existing["created_at"]
-            }
-
-        connection.execute(
+        # Atomic insert: concurrent requests with the same ID
+        # cannot cause a UNIQUE constraint failure.
+        cursor = connection.execute(
             """
             INSERT INTO memories (id, content, metadata, created_at)
             VALUES (?, ?, ?, ?)
+            ON CONFLICT(id) DO NOTHING
             """,
             (
                 memory_id,
@@ -154,11 +135,47 @@ def store_memory(request: MemoryRequest):
             )
         )
 
-    return {
-        "status": "stored",
-        "memory_id": memory_id,
-        "created_at": created_at
-    }
+        if cursor.rowcount == 1:
+            return {
+                "status": "stored",
+                "memory_id": memory_id,
+                "created_at": created_at
+            }
+
+        # The ID already exists. Check whether its data matches.
+        existing = connection.execute(
+            """
+            SELECT id, content, metadata, created_at
+            FROM memories
+            WHERE id = ?
+            """,
+            (memory_id,)
+        ).fetchone()
+
+        if existing is None:
+            raise HTTPException(
+                status_code=500,
+                detail="Unable to verify existing memory."
+            )
+
+        existing_metadata = json.loads(
+            existing["metadata"] or "{}"
+        )
+
+        if (
+            existing["content"] != request.content
+            or existing_metadata != request.metadata
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Memory ID already exists with different content or metadata."
+            )
+
+        return {
+            "status": "already_exists",
+            "memory_id": memory_id,
+            "created_at": existing["created_at"]
+        }
 
 
 @app.post("/memory/search")
