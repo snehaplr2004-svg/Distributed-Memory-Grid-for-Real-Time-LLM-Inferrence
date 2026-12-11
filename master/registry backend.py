@@ -21,3 +21,8 @@ async def choose_worker(self, workers=None) -> str:
         if self.protocol == "grpc"
         else self.worker_urls
     )
+
+    async def status(self) -> list[dict]:
+        if self.protocol == "grpc":
+            async def inspect_grpc(address: str) -> dict:
+                started = time.perf_counter()
