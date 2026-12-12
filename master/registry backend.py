@@ -26,3 +26,19 @@ async def choose_worker(self, workers=None) -> str:
         if self.protocol == "grpc":
             async def inspect_grpc(address: str) -> dict:
                 started = time.perf_counter()
+
+                except Exception as exc:
+                return {
+                    "url": address,
+                    "status": "offline",
+                    "backend": "—",
+                    "latency_ms": None,
+                    "error": str(exc)[:160],
+                }
+
+        results = await asyncio.gather(
+            *(
+                inspect_grpc(address)
+                for address in self.grpc_worker_addresses
+            )
+        )
