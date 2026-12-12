@@ -23,3 +23,20 @@ class WorkerRegistry:
             worker=available[self._next% len(available)]
             self._next+=1
             return worker
+    try:
+        client = GrpcWorkerClient(address)
+
+        payload = await asyncio.to_thread(
+            client.health
+        )
+
+        return {
+            "url": address,
+            "status": "online",
+            "backend": payload["backend"],
+            "worker_id": payload["worker_id"],
+            "latency_ms": round(
+                (time.perf_counter() - started) * 1000,
+                1
+            ),
+        }
