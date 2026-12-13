@@ -42,3 +42,9 @@ async def choose_worker(self, workers=None) -> str:
                 for address in self.grpc_worker_addresses
             )
         )
+self.worker_health = {
+                worker["url"]: worker["status"]
+                for worker in results
+            }
+
+            return results
