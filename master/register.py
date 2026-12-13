@@ -40,3 +40,14 @@ class WorkerRegistry:
                 1
             ),
         }
+
+    async def inspect_http(url: str) -> dict:
+        started = time.perf_counter()
+
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                response = await client.get(
+                    f"{url}/health"
+                )
+                response.raise_for_status()
+                payload = response.json()
