@@ -43,3 +43,4 @@ def test_worker(address):
 if __name__ == "__main__":
     test_worker("localhost:50051")
     test_worker("localhost:50052")
+
