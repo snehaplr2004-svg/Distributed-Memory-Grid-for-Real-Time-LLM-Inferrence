@@ -1,20 +1,24 @@
 
-import os
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from worker.inference_config import (
+    MODEL_ID,
+    MAX_NEW_TOKENS,
+    TEMPERATURE,
+    DEVICE
+)
 
 
 class ModelRunner:
 
     def __init__(self):
-        self.model_id = os.getenv(
-            "MODEL_ID",
-            "sshleifer/tiny-gpt2"
-        )
+
+        self.model_id = MODEL_ID
 
         self.device = (
             "cuda" if torch.cuda.is_available() else "cpu"
-        )
+        ) if DEVICE == "auto" else DEVICE
 
         self._model = None
         self._tokenizer = None
@@ -39,8 +43,8 @@ class ModelRunner:
     def generate(
         self,
         prompt,
-        max_new_tokens=50,
-        temperature=0.7
+        max_new_tokens=MAX_NEW_TOKENS,
+        temperature=TEMPERATURE
     ):
 
         self._load_model()
@@ -65,13 +69,13 @@ class ModelRunner:
                 **kwargs
             )
 
-        text = self._tokenizer.decode(
+        output_text = self._tokenizer.decode(
             generated[0],
             skip_special_tokens=True
         )
 
         return {
-            "output": text,
+            "output": output_text,
             "backend": f"huggingface:{self.model_id}"
         }
 
