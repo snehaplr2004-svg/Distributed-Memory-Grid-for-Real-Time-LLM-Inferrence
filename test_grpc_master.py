@@ -1,22 +1,30 @@
 
-from master.grpc_client import GrpcWorkerClient
+from master.grpc_client import GRPCWorkerClient
+
 
 workers = [
-    GrpcWorkerClient("localhost:50051"),
-    GrpcWorkerClient("localhost:50052")
+    GRPCWorkerClient("localhost:50051"),
+    GRPCWorkerClient("localhost:50052")
 ]
 
 for worker in workers:
-    print("\nChecking:", worker.address)
 
-    print("Health:", worker.health())
+    print("\nChecking:", worker.worker_address)
 
-    result = worker.generate(
-        prompt="Distributed artificial intelligence is",
-        max_new_tokens=30,
-        temperature=0.7
-    )
+    try:
+        health = worker.health()
+        print("Health:", health)
 
-    print("Worker:", result["worker_id"])
-    print("Backend:", result["backend"])
-    print("Output:", result["output"])
+        result = worker.generate(
+            prompt="Distributed artificial intelligence is"
+        )
+
+        print("Worker:", result["worker_id"])
+        print("Backend:", result["backend"])
+        print("Output:", result["output"])
+
+    except Exception as exc:
+        print("Worker error:", exc)
+
+    finally:
+        worker.close()
