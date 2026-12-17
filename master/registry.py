@@ -138,33 +138,54 @@ class WorkerRegistry:
         return result
 
     # gRPC inference
+
     async def generate_grpc(self, prompt: str) -> dict:
 
-        worker = await self.choose_grpc_worker()
+        if not self.grpc_worker_addresses:
+            raise RuntimeError("No gRPC workers configured.")
 
-        started = time.perf_counter()
-
-        from master.grpc_client import GRPCWorkerClient
-
-        client = GRPCWorkerClient(worker)
-
-        try:
-            result = await asyncio.to_thread(
-                client.generate,
-                prompt
-            )
-
-        finally:
-            await asyncio.to_thread(client.close)
-
-        result["worker"] = worker
-
-        result["elapsed_ms"] = round(
-            (time.perf_counter() - started) * 1000,
-            1
+        max_retries = min(
+            len(self.grpc_worker_addresses),
+            3
         )
 
-        return result
+        last_error = None
+
+        for attempt in range(max_retries):
+
+            worker = await self.choose_grpc_worker()
+            started = time.perf_counter()
+
+            from master.grpc_client import GRPCWorkerClient
+
+            client = GRPCWorkerClient(worker)
+
+            try:
+                result = await asyncio.to_thread(
+                    client.generate,
+                    prompt
+                )
+
+                result["worker"] = worker
+                result["elapsed_ms"] = round(
+                    (time.perf_counter() - started) * 1000,
+                    1
+                )
+
+                return result
+
+            except Exception as exc:
+                last_error = exc
+
+            finally:
+                await asyncio.to_thread(client.close)
+
+        raise RuntimeError(
+            f"All gRPC worker attempts failed: {last_error}"
+        )
+
+
+
 
     # Register HTTP worker
     async def register_worker(self, worker_url: str):
