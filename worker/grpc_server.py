@@ -1,7 +1,22 @@
- except Exception as exc:
+class InferenceService(
+    inference_pb2_grpc.InferenceServiceServicer
+):
+
+    def Generate(self, request, context):
+        try:
+            # Existing Generate code
+            pass
+
+        except Exception as exc:
             context.set_code(grpc.StatusCode.INTERNAL)
             context.set_details(str(exc))
             return inference_pb2.GenerateResponse()
+
+    def Health(self, request, context):
+        return inference_pb2.HealthResponse(
+            status="online",
+            worker_id=WORKER_ID
+        )
 
 
 def serve():

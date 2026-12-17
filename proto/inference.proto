@@ -9,3 +9,7 @@ service InferenceService {
     rpc Generate(GenerateRequest) returns (GenerateResponse);
     rpc Health(HealthRequest) returns (HealthResponse);
 }
+message HealthResponse {
+    string status = 1;
+    string worker_id = 2;
+}
