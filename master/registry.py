@@ -104,3 +104,31 @@ class WorkerRegistry:
         )
 
         return result
+
+    async def register_worker(self, worker_url: str):
+        worker_url = worker_url.strip().rstrip("/")
+
+        if not worker_url:
+            raise ValueError("Worker URL cannot be empty")
+
+        async with self._lock:
+            if worker_url not in self.worker_urls:
+                self.worker_urls.append(worker_url)
+                self.worker_health[worker_url] = "unknown"
+
+        return {
+            "message": "Worker registered successfully",
+            "worker": worker_url
+        }
+
+    async def unregister_worker(self, worker_url: str):
+        worker_url = worker_url.strip().rstrip("/")
+
+        async with self._lock:
+            if worker_url not in self.worker_urls:
+                return False
+
+            self.worker_urls.remove(worker_url)
+            self.worker_health.pop(worker_url, None)
+
+        return True
