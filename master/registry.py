@@ -3,25 +3,35 @@ import asyncio
 import time
 import httpx
 
-from master.config import REQUEST_TIMEOUT
+from master.config import (
+    REQUEST_TIMEOUT,
+    get_grpc_worker_addresses
+)
 
 
 class WorkerRegistry:
 
     def __init__(self, worker_urls: list[str]):
+
         self.worker_urls = worker_urls
+        self.grpc_worker_addresses = get_grpc_worker_addresses()
+
         self._next = 0
+        self._grpc_next = 0
+
         self._lock = asyncio.Lock()
         self.worker_health = {}
 
+    # HTTP worker selection
     async def choose_worker(self) -> str:
 
         if not self.worker_urls:
             raise RuntimeError(
-                "No workers configured. Set MASTER_WORKERS."
+                "No HTTP workers configured. Set MASTER_WORKERS."
             )
 
         async with self._lock:
+
             worker = self.worker_urls[
                 self._next % len(self.worker_urls)
             ]
@@ -30,6 +40,25 @@ class WorkerRegistry:
 
             return worker
 
+    # gRPC worker selection
+    async def choose_grpc_worker(self) -> str:
+
+        if not self.grpc_worker_addresses:
+            raise RuntimeError(
+                "No gRPC workers configured. Set GRPC_WORKERS."
+            )
+
+        async with self._lock:
+
+            worker = self.grpc_worker_addresses[
+                self._grpc_next % len(self.grpc_worker_addresses)
+            ]
+
+            self._grpc_next += 1
+
+            return worker
+
+    # HTTP worker health status
     async def status(self) -> list[dict]:
 
         async def inspect(url: str) -> dict:
@@ -38,6 +67,7 @@ class WorkerRegistry:
 
             try:
                 async with httpx.AsyncClient(timeout=3.0) as client:
+
                     response = await client.get(
                         f"{url}/health"
                     )
@@ -58,6 +88,7 @@ class WorkerRegistry:
                 }
 
             except Exception as exc:
+
                 return {
                     "url": url,
                     "status": "offline",
@@ -77,6 +108,7 @@ class WorkerRegistry:
 
         return results
 
+    # HTTP inference
     async def generate(self, payload: dict) -> dict:
 
         worker = await self.choose_worker()
@@ -105,14 +137,47 @@ class WorkerRegistry:
 
         return result
 
+    # gRPC inference
+    async def generate_grpc(self, prompt: str) -> dict:
+
+        worker = await self.choose_grpc_worker()
+
+        started = time.perf_counter()
+
+        from master.grpc_client import GRPCWorkerClient
+
+        client = GRPCWorkerClient(worker)
+
+        try:
+            result = await asyncio.to_thread(
+                client.generate,
+                prompt
+            )
+
+        finally:
+            await asyncio.to_thread(client.close)
+
+        result["worker"] = worker
+
+        result["elapsed_ms"] = round(
+            (time.perf_counter() - started) * 1000,
+            1
+        )
+
+        return result
+
+    # Register HTTP worker
     async def register_worker(self, worker_url: str):
+
         worker_url = worker_url.strip().rstrip("/")
 
         if not worker_url:
             raise ValueError("Worker URL cannot be empty")
 
         async with self._lock:
+
             if worker_url not in self.worker_urls:
+
                 self.worker_urls.append(worker_url)
                 self.worker_health[worker_url] = "unknown"
 
@@ -121,10 +186,13 @@ class WorkerRegistry:
             "worker": worker_url
         }
 
+    # Unregister HTTP worker
     async def unregister_worker(self, worker_url: str):
+
         worker_url = worker_url.strip().rstrip("/")
 
         async with self._lock:
+
             if worker_url not in self.worker_urls:
                 return False
 
