@@ -1,18 +1,33 @@
+from worker.model_runner import runner
 class InferenceService(
     inference_pb2_grpc.InferenceServiceServicer
 ):
 
     def Generate(self, request, context):
+
+        # Validate prompt
+        if not request.prompt or not request.prompt.strip():
+            context.set_code(grpc.StatusCode.INVALID_ARGUMENT)
+            context.set_details("Prompt cannot be empty")
+            return inference_pb2.GenerateResponse()
+
         try:
-            # Existing Generate code
-            pass
+            # Existing model inference
+            result = runner.generate(request.prompt)
+
+            return inference_pb2.GenerateResponse(
+                output=result["output"],
+                backend=result["backend"],
+                worker_id=WORKER_ID
+            )
 
         except Exception as exc:
             context.set_code(grpc.StatusCode.INTERNAL)
-            context.set_details(str(exc))
+            context.set_details("Inference failed")
             return inference_pb2.GenerateResponse()
 
     def Health(self, request, context):
+
         return inference_pb2.HealthResponse(
             status="online",
             worker_id=WORKER_ID
