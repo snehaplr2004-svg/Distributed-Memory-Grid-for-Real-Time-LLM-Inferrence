@@ -1,13 +1,36 @@
+
 services:
+
+  worker-1:
+    build: .
+    command: uvicorn worker.main:app --host 0.0.0.0 --port 8001
+    environment:
+      MODEL_BACKEND: mock
+      GRPC_PORT: 50051
+      WORKER_ID: worker-1
+    ports:
+      - "8001:8001"
+      - "50051:50051"
+
   worker-2:
     build: .
     command: uvicorn worker.main:app --host 0.0.0.0 --port 8002
     environment:
       MODEL_BACKEND: mock
+      GRPC_PORT: 50052
+      WORKER_ID: worker-2
     ports:
       - "8002:8002"
+      - "50052:50052"
+
   master:
     build: .
     command: uvicorn master.main:app --host 0.0.0.0 --port 8000
     environment:
       MASTER_WORKERS: http://worker-1:8001,http://worker-2:8002
+      GRPC_WORKERS: worker-1:50051,worker-2:50052
+    depends_on:
+      - worker-1
+      - worker-2
+    ports:
+      - "8000:8000"
